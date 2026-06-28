@@ -10,6 +10,7 @@ import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { config } from '../config.js';
 import { PipelineError } from '../utils/errors.js';
+import { writeIngestionLog } from '../utils/ingestion-log.js';
 
 /**
  * @typedef {Object} RawShiftData
@@ -21,17 +22,34 @@ import { PipelineError } from '../utils/errors.js';
 
 /**
  * Ingests all data sources for a given hotel and night.
+ * Also writes a structured JSON audit log to the logs directory.
  * @param {string} hotelId
- * @param {string} night - ISO date (YYYY-MM-DD), represents shift-start date
+ * @param {string} night   - ISO date (YYYY-MM-DD), represents shift-start date
+ * @param {string} [reason='generate handover report'] - Why this ingestion was triggered
  * @returns {Promise<RawShiftData>}
  */
-export const ingest = async (hotelId, night) => {
+export const ingest = async (hotelId, night, reason = 'generate handover report') => {
+  const startedAt = new Date().toISOString();
   const dataDir = config.data.dir;
 
+  const eventsPath = join(dataDir, 'events.json');
+  const nightLogPath = join(dataDir, 'night-logs.md');
+
   const [eventsRaw, freeTextLog] = await Promise.all([
-    readJsonFile(join(dataDir, 'events.json')),
-    readTextFile(join(dataDir, 'night-logs.md')),
+    readJsonFile(eventsPath),
+    readTextFile(nightLogPath),
   ]);
+
+  await writeIngestionLog({
+    startedAt,
+    sources: {
+      structuredEvents: eventsPath,
+      freeTextLog: nightLogPath,
+    },
+    hotel: hotelId,
+    night,
+    why: reason,
+  });
 
   return {
     hotelId,

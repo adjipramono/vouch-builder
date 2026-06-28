@@ -22,10 +22,11 @@ import { PipelineError } from '../utils/errors.js';
 /**
  * Runs the full handover pipeline for a hotel and night.
  * @param {string} hotelId
- * @param {string} night - ISO date (YYYY-MM-DD), shift-start date
+ * @param {string} night   - ISO date (YYYY-MM-DD), shift-start date
+ * @param {string} [reason='generate handover report'] - Why this run was triggered; written to ingestion log
  * @returns {Promise<HandoverReport>}
  */
-export const runPipeline = async (hotelId, night) => {
+export const runPipeline = async (hotelId, night, reason = 'generate handover report') => {
   const log = createLogger({ hotel: hotelId, night });
   const started = Date.now();
 
@@ -34,7 +35,7 @@ export const runPipeline = async (hotelId, night) => {
   try {
     // Stage 1 — Ingest
     log.info({ stage: 'ingest' }, 'Reading data sources');
-    const rawData = await ingest(hotelId, night);
+    const rawData = await ingest(hotelId, night, reason);
     log.info(
       { stage: 'ingest', structuredEventCount: rawData.structuredEvents.length },
       'Ingest complete',

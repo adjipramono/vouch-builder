@@ -22,4 +22,8 @@ export const config = {
     dir: process.env.DATA_DIR || './data',
     stateFile: process.env.STATE_FILE || './data/state.json',
   },
+
+  logs: {
+    dir: process.env.LOGS_DIR || './logs',
+  },
 };
