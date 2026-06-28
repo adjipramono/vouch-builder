@@ -4,6 +4,8 @@
  * Nothing else lives here — keep it thin.
  */
 
+import 'dotenv/config';
+
 import app from './app.js';
 import { config } from './config.js';
 import { logger } from './logger.js';

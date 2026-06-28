@@ -11,6 +11,8 @@ export const config = {
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY || '',
     model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6',
+    // Haiku is used for normalization — cheaper than Sonnet and fast enough for extraction.
+    normalizationModel: process.env.ANTHROPIC_NORMALIZATION_MODEL || 'claude-haiku-4-5-20251001',
   },
 
   log: {

@@ -51,7 +51,8 @@ src/
     errors.js        Typed error classes
     ingestion-log.js Writes per-run JSON audit log to logs/
 data/
-  state.json         Persisted issue state (gitignored)
+  state.json                          Persisted issue state (gitignored)
+  night-log-{hotelId}-{night}.json   Structured free-text events extracted by LLM (gitignored)
 logs/
   *.json             Per-run ingestion audit logs (gitignored); contain the raw input payload
 ```
@@ -113,7 +114,7 @@ The five-stage pipeline is the core of the service. Each stage has one job:
 | Stage       | File             | What it does                          | What it must NOT do                  |
 |-------------|------------------|---------------------------------------|--------------------------------------|
 | Ingest      | `ingest.js`      | Accept request-body data, write audit log | Parse, interpret, call any API   |
-| Normalize   | `normalize.js`   | Parse into NormalizedEvent schema     | Write prose, call generate           |
+| Normalize   | `normalize.js`   | Parse into NormalizedEvent schema; LLM-extract freeTextLog and persist to data/ | Write prose, call generate |
 | Reconcile   | `reconcile.js`   | Compare tonight vs state              | Read input files, call LLM           |
 | Generate    | `generate.js`    | Write handover from structured data   | Read raw input, guess missing data   |
 | Orchestrate | `pipeline/index.js` | Run stages, log transitions        | Contain business logic               |

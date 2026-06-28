@@ -58,21 +58,21 @@ const buildSections = ({ stillOpen, resolvedTonight, newTonight, flagged }) => (
 const buildImmediateSection = (events) => {
   if (events.length === 0) return 'No new issues overnight. ✓';
   return events
-    .map((e) => `• Room ${e.roomNumber ?? 'N/A'} — ${e.description} [${e.type}]`)
+    .map((e) => `• Room ${e.room ?? 'N/A'} — ${e.description} [${e.type}]`)
     .join('\n');
 };
 
 const buildStillOpenSection = (issues) => {
   if (issues.length === 0) return 'No carried-over issues. ✓';
   return issues
-    .map((i) => `• Room ${i.roomNumber ?? 'N/A'} — ${i.description} (open since ${i.firstSeenNight})`)
+    .map((i) => `• Room ${i.room ?? 'N/A'} — ${i.description} (open since ${i.firstSeenNight})`)
     .join('\n');
 };
 
 const buildResolvedSection = (events) => {
   if (events.length === 0) return 'Nothing resolved overnight.';
   return events
-    .map((e) => `• Room ${e.roomNumber ?? 'N/A'} — ${e.description}`)
+    .map((e) => `• Room ${e.room ?? 'N/A'} — ${e.description}`)
     .join('\n');
 };
 

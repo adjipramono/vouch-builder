@@ -7,6 +7,14 @@
  *   - resolvedTonight: was open, explicitly resolved or closed overnight
  *   - newTonight:     first appearance, never seen before
  *
+ * Matching rule — an event is considered the SAME issue as an existing open
+ * issue when ALL of the following hold:
+ *   1. Same room
+ *   2. Same guest (both non-null and equal)  OR  same shift date (night)
+ *
+ * When matched, the new occurrence is appended to the issue's history rather
+ * than creating a duplicate entry. Any other combination creates a new issue.
+ *
  * The state store is a JSON file keyed by hotelId.
  * (Swap for SQLite in hours 3–6 — the interface stays the same.)
  */
@@ -18,13 +26,22 @@ import { PipelineError } from '../utils/errors.js';
 /**
  * @typedef {import('./normalize.js').NormalizedEvent} NormalizedEvent
  *
+ * @typedef {Object} Occurrence
+ * @property {string}      night
+ * @property {string|null} timestamp
+ * @property {string}      description
+ *
  * @typedef {Object} OpenIssue
- * @property {string} id
- * @property {string} firstSeenNight
- * @property {string} lastSeenNight
- * @property {string} description
- * @property {string} type
- * @property {string|null} roomNumber
+ * @property {string}       id
+ * @property {string}       firstSeenNight  - Shift date of first occurrence (YYYY-MM-DD)
+ * @property {string|null}  firstSeenAt     - ISO timestamp of first occurrence, if present in input
+ * @property {string}       lastSeenNight   - Shift date of most recent occurrence
+ * @property {string|null}  lastSeenAt      - ISO timestamp of most recent occurrence, if present in input
+ * @property {string}       description     - Most recent occurrence description
+ * @property {string}       type
+ * @property {string|null}  room
+ * @property {string|null}  guest
+ * @property {Occurrence[]} occurrences     - Full history of matched events
  *
  * @typedef {Object} ReconcileResult
  * @property {OpenIssue[]}       stillOpen
@@ -49,17 +66,25 @@ export const reconcile = async (hotelId, night, events) => {
   const resolvedTonight = [];
   const newTonight = [];
   const touchedIssueIds = new Set();
+  const resolvedIssueIds = new Set();
 
   for (const event of actionable) {
-    const matchedIssue = findMatchingOpenIssue(state.openIssues, event);
+    const matchedIssue = findMatchingOpenIssue(state.openIssues, event, night);
 
     if (matchedIssue) {
       touchedIssueIds.add(matchedIssue.id);
+
       if (event.status === 'resolved') {
         resolvedTonight.push(event);
+        resolvedIssueIds.add(matchedIssue.id);
       } else {
-        // Still open but updated — refresh lastSeenNight
+        // Append the new occurrence to the existing issue's history.
+        // Only overwrite description and timestamp when the input provides them.
         matchedIssue.lastSeenNight = night;
+        if (event.timestamp) matchedIssue.lastSeenAt = event.timestamp;
+        if (event.description) matchedIssue.description = event.description;
+        if (event.guest && !matchedIssue.guest) matchedIssue.guest = event.guest;
+        matchedIssue.occurrences.push(toOccurrence(event, night));
       }
     } else if (event.status !== 'resolved') {
       newTonight.push(event);
@@ -67,15 +92,13 @@ export const reconcile = async (hotelId, night, events) => {
     }
   }
 
-  // Issues not touched tonight and not resolved remain "still open"
+  // Issues not touched tonight remain "still open"
   const stillOpen = state.openIssues.filter(
-    (issue) => !touchedIssueIds.has(issue.id) && !resolvedTonight.some((e) => e.id === issue.id),
+    (issue) => !touchedIssueIds.has(issue.id) && !resolvedIssueIds.has(issue.id),
   );
 
-  // Prune resolved issues from state
-  state.openIssues = state.openIssues.filter(
-    (issue) => !resolvedTonight.some((e) => matchesIssue(issue, e)),
-  );
+  // Prune resolved issues from state by the IDs we tracked above
+  state.openIssues = state.openIssues.filter((issue) => !resolvedIssueIds.has(issue.id));
 
   await saveState(hotelId, state);
 
@@ -83,38 +106,63 @@ export const reconcile = async (hotelId, night, events) => {
 };
 
 // ---------------------------------------------------------------------------
-// Private helpers
+// Matching
 // ---------------------------------------------------------------------------
 
 /**
- * Determines whether a normalized event matches an existing open issue.
- * Matching heuristic: same room number + same type is a strong signal.
- * If uncertain, we do NOT auto-resolve — we let it appear in both buckets
- * so the manager can decide.
+ * Finds an existing open issue that matches the incoming event.
+ *
+ * Match criteria (both must pass):
+ *   - Same room
+ *   - Same guest (both known and equal)  OR  same shift date
+ *
+ * If room is null we cannot safely match — return undefined.
  *
  * @param {OpenIssue[]} openIssues
  * @param {NormalizedEvent} event
+ * @param {string} night  - Current shift date (YYYY-MM-DD)
  * @returns {OpenIssue|undefined}
  */
-const findMatchingOpenIssue = (openIssues, event) => {
-  if (!event.roomNumber) return undefined;
+const findMatchingOpenIssue = (openIssues, event, night) => {
+  if (!event.room) return undefined;
 
-  return openIssues.find(
-    (issue) => issue.roomNumber === event.roomNumber && issue.type === event.type,
-  );
+  return openIssues.find((issue) => {
+    if (issue.room !== event.room) return false;
+
+    const sameGuest =
+      event.guest !== null &&
+      issue.guest !== null &&
+      event.guest === issue.guest;
+
+    const sameDate = night === issue.firstSeenNight;
+
+    return sameGuest || sameDate;
+  });
 };
 
-const matchesIssue = (issue, event) =>
-  issue.roomNumber === event.roomNumber && issue.type === event.type;
+// ---------------------------------------------------------------------------
+// State shape builders
+// ---------------------------------------------------------------------------
 
 /** @param {NormalizedEvent} event @param {string} night @returns {OpenIssue} */
 const toOpenIssue = (event, night) => ({
   id: event.id,
   firstSeenNight: night,
+  firstSeenAt: event.timestamp ?? null,
   lastSeenNight: night,
+  lastSeenAt: event.timestamp ?? null,
   description: event.description,
   type: event.type,
-  roomNumber: event.roomNumber,
+  room: event.room,
+  guest: event.guest,
+  occurrences: [toOccurrence(event, night)],
+});
+
+/** @param {NormalizedEvent} event @param {string} night @returns {Occurrence} */
+const toOccurrence = (event, night) => ({
+  night,
+  timestamp: event.timestamp,
+  description: event.description,
 });
 
 // ---------------------------------------------------------------------------
