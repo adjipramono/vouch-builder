@@ -1,0 +1,201 @@
+# =============================================================================
+# vouch-handover — .gitignore
+# Production-grade. Covers secrets, runtime artifacts, tooling, and OS noise.
+# Ordered: Secrets → Runtime → Dependencies → Tooling → OS/Editor → Project
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# SECRETS & CREDENTIALS — never commit these under any circumstances
+# -----------------------------------------------------------------------------
+.env
+.env.local
+.env.development
+.env.production
+.env.staging
+.env.test
+.env.*.local
+# Keep the documented template — negation must follow the patterns it overrides
+!.env.example
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.csr
+service-account*.json
+*credentials*.json
+*secret*.json
+.htpasswd
+auth.json
+kubeconfig
+.kube/
+
+
+# -----------------------------------------------------------------------------
+# RUNTIME STATE — generated at runtime, not source of truth
+# -----------------------------------------------------------------------------
+
+# Application state store (rebuilds from source events each run)
+data/state.json
+data/state.*.json
+
+# Log files (structured logs go to stdout in production; files are dev only)
+logs/
+*.log
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pino.log
+
+# Process IDs
+*.pid
+*.pid.lock
+pids/
+
+
+# -----------------------------------------------------------------------------
+# DEPENDENCIES — always reproducible from package-lock.json
+# -----------------------------------------------------------------------------
+node_modules/
+.npm/
+.yarn/
+.pnp.*
+.yarn-integrity
+
+
+# -----------------------------------------------------------------------------
+# BUILD & COMPILE OUTPUT
+# -----------------------------------------------------------------------------
+dist/
+build/
+out/
+.output/
+*.tsbuildinfo
+
+
+# -----------------------------------------------------------------------------
+# TESTING & COVERAGE
+# -----------------------------------------------------------------------------
+coverage/
+.nyc_output/
+*.lcov
+test-results/
+playwright-report/
+.vitest-cache/
+
+
+# -----------------------------------------------------------------------------
+# CACHING — tool caches that should not travel between machines
+# -----------------------------------------------------------------------------
+.cache/
+.eslintcache
+.parcel-cache/
+.turbo/
+
+
+# -----------------------------------------------------------------------------
+# TEMPORARY & SCRATCH FILES
+# -----------------------------------------------------------------------------
+tmp/
+temp/
+.tmp/
+scratch.*
+*.bak
+*.swp
+*.swo
+
+
+# -----------------------------------------------------------------------------
+# OPERATING SYSTEM NOISE
+# -----------------------------------------------------------------------------
+
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+.LSOverride
+Icon?
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+
+# -----------------------------------------------------------------------------
+# EDITORS & IDES
+# -----------------------------------------------------------------------------
+
+# VS Code (keep shared settings; ignore personal/machine-local overrides)
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+
+# JetBrains (WebStorm, IntelliJ)
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Vim / Neovim
+*.swp
+*.swo
+Session.vim
+.netrwhist
+
+# Emacs
+*~
+\#*\#
+.\#*
+
+# Cursor AI
+.cursor/rules/local/
+
+
+# -----------------------------------------------------------------------------
+# DEPLOYMENT & INFRASTRUCTURE
+# -----------------------------------------------------------------------------
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.tfvars.example
+
+# Docker (keep Dockerfile; ignore local override files)
+.dockerignore
+docker-compose.override.yml
+
+# Railway / Render / Fly.io local configs
+.railway/
+fly.secrets.*
+
+# Serverless framework
+.serverless/
+
+
+# -----------------------------------------------------------------------------
+# PACKAGE MANAGER HOUSEKEEPING
+# -----------------------------------------------------------------------------
+
+# Diagnostic reports written by Node on crash
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json

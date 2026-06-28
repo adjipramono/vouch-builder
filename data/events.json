@@ -1,0 +1,42 @@
+[
+  {
+    "id": "evt-001",
+    "timestamp": "2024-01-15T23:45:00Z",
+    "type": "noise",
+    "description": "Noise complaint reported from guests on floor 3",
+    "roomNumber": "301",
+    "status": "open"
+  },
+  {
+    "id": "evt-002",
+    "timestamp": "2024-01-16T01:30:00Z",
+    "type": "maintenance",
+    "description": "Hot water not working in room 214",
+    "roomNumber": "214",
+    "status": "open"
+  },
+  {
+    "id": "evt-003",
+    "timestamp": "2024-01-16T03:15:00Z",
+    "type": "guest_complaint",
+    "description": "Guest in room 107 requested extra pillows, delivered",
+    "roomNumber": "107",
+    "status": "resolved"
+  },
+  {
+    "id": "evt-004",
+    "timestamp": "2024-01-16T05:00:00Z",
+    "type": "security",
+    "description": "Room 502 key card not working, temporary key issued",
+    "roomNumber": "502",
+    "status": "open"
+  },
+  {
+    "id": "evt-005",
+    "timestamp": "2024-01-16T06:20:00Z",
+    "type": "maintenance",
+    "description": "Lift B out of service, engineer called",
+    "roomNumber": null,
+    "status": "open"
+  }
+]
