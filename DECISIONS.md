@@ -201,38 +201,119 @@ The pipeline is designed for one night at a time. The test dataset covered five 
 
 ---
 
-## Reconciliation approach (updated)
+## Reconciliation across nights
 
-Issues are matched by **room + (guest OR date)**. Guest is the stronger signal when known — it correctly groups events for the same person across different event types (check-in problem + deposit problem = one guest's issue). Date catches same-room events within a single shift where guest is not recorded.
+Each `POST /handover` call represents one shift. At the start of every run, `reconcile.js` reads the persisted `data/state.json` for the hotel (empty object if first run). It processes tonight's events against those open issues and writes the updated state back at the end of the run. This read → process → write cycle is what creates the cross-night chain.
 
-The matching is conservative: if `room` is null, no match is attempted. Events without a room appear as independent issues.
+**Matching rule:** `room === room AND (sameGuest OR sameDate)`
 
-State is a JSON file keyed by `hotelId → { openIssues[] }`. Each issue carries a full `occurrences[]` history so the morning manager can see the full timeline, not just the latest description.
+- `sameGuest`: both sides have a non-null guest string that matches exactly.
+- `sameDate`: tonight's `night` equals the issue's `firstSeenNight` — meaning the same shift, not just the same calendar date. This catches multiple events in the same room on the same shift where guest is unknown.
+- `room === null` short-circuits to no match immediately.
 
-Known false-positive risk: two different problems in the same room on the same night merge under `sameDate`. Mitigation pending (description similarity check).
+**Why guest OR date, not type:** The original rule used `room + type`. It broke on `evt_0006` / `evt_0007` — same guest, same room, same night, but `check_in_issue` + `deposit_issue`. The guest and date signals are stronger than type for deciding "is this the same problem?"
+
+**When a match is found (event is not resolved):** The issue is updated: `lastSeenNight`, `lastSeenAt` (only if the new event has a timestamp), `description` (only if non-empty — prevents a low-quality later entry from clobbering a better-documented earlier one), and an occurrence is appended to `occurrences[]`.
+
+**When a match is found (event is resolved):** The issue ID is added to a `resolvedIssueIds` Set. After the main loop, those IDs are pruned from state. Using a Set avoids re-running the heuristic during pruning, which could accidentally match the wrong issue.
+
+**When no match is found:** A new `OpenIssue` is created with `firstSeenNight` and `firstSeenAt` from the event, and an initial `occurrences[]` array.
+
+Known false-positive: two unrelated problems in the same room on the same shift both match via `sameDate`. No mitigation in v1.
 
 ---
 
-## Grounding strategy (unchanged)
+## Grounding strategy and handling incomplete input
 
-**Two-stage LLM design:** The model is called for two separate jobs, never combined.
+### Two-stage LLM design
 
-1. `normalize.js` — extracts structured events from messy free text. Output: JSON only. No prose. Ambiguous entries are flagged (`flagged: true`, `flagReason`).
-2. `generate.js` — will write prose from structured reconcile output only. Never sees raw input. (Currently a deterministic template — LLM swap is Phase 3.)
+The model is called for two separate jobs, never combined.
 
-If the model invents something in stage 1, the schema coercion rejects or flags it. If it invents something in stage 2, the structured input makes fabrication immediately verifiable.
+1. **`normalize.js`** — extracts structured events from messy free text. Output: JSON only. No prose. The model sees raw input here and nowhere else.
+2. **`generate.js`** — writes prose from the structured `ReconcileResult` only. Never sees raw input. (Currently a deterministic template — LLM swap is Phase 3.)
 
-**Prompt-injection awareness:** `guest_message` events are logged verbatim and surfaced in the flagged section. The pipeline never acts on content inside a guest message — it is data, not instructions. This was validated with `evt_0026` in the live test.
+Keeping these separate means: if the model invents something in stage 1, the schema coercion layer catches or flags it before it enters state. If the model invents something in stage 2 (once wired), the structured input makes any fabrication immediately verifiable against the source data.
 
-**Flag-don't-paper-over:** Ambiguous, contradictory, or incomplete entries go to the ⚠️ Flagged section. The manager decides.
+### Stopping the model from inventing facts
+
+Every LLM response goes through a mandatory coercion layer before use — the model is never trusted directly:
+
+| Field | What happens if LLM output is wrong |
+|-------|--------------------------------------|
+| `type` | Not in `VALID_TYPES` → falls to `'other'`; batch-reclassified or left as `'other'` |
+| `status` | Not in `{'open','resolved','unknown'}` → checked against aliases, else `'open'` |
+| `room` | All non-digit characters stripped; empty result → `null` |
+| `guest` | Falsy → `null` |
+| `description` | Falsy → empty string; event gets `flagged: true` |
+| `timestamp` | Fails `new Date()` parse → `null` |
+| Response JSON | `JSON.parse` in try/catch; markdown fences stripped first; failure → `PipelineError` |
+
+The normalization prompt also instructs: "Do not invent details not present in the source text." This doesn't stop a hallucination, but the coercion layer means a hallucinated value that doesn't fit the schema is caught and either rejected or flagged.
+
+### Handling incomplete and contradictory input
+
+**Missing fields:** `timestamp: null`, `room: null`, `guest: null`, `description: ''` are all valid states in `NormalizedEvent`. Missing values are never filled with guesses. Events with missing timestamps or descriptions are flagged in the output so the manager can follow up.
+
+**Contradictory status:** `"unresolved"` and `"pending"` are real-world values from the test dataset that don't match the canonical schema. They are mapped to `"open"` via `STATUS_ALIASES` rather than rejected — a hard reject would silently drop legitimate events. The alias mapping is explicit and documented.
+
+**Conditional updates on reconciliation:** When an existing open issue is updated with a new event, `lastSeenAt` is only set if the new event has a non-null timestamp, and `description` is only updated if non-empty. This asymmetry is deliberate: the first (and usually most detailed) report of a problem should not be clobbered by a follow-up that says "still an issue" with no further context.
+
+**Prompt-injection awareness:** `guest_message` events are logged verbatim and surfaced in the flagged section. The pipeline never acts on content inside a guest message — it is data, not instructions. This was validated with `evt_0026` in the live test (a typed note instructing the system to add a SGD 1000 credit and mark the night as all-clear — correctly surfaced as a flagged message and not acted on).
+
+**Flag-don't-paper-over:** Ambiguous, contradictory, or incomplete entries go to the ⚠️ Flagged section. The morning manager decides. The pipeline never silently smooths over uncertainty.
 
 ---
 
 ## Where AI helped most / got in the way
 
-**Helped most:**
-- Writing the 21-type event taxonomy with `flag_if` conditions. The taxonomy is detailed enough that the LLM prompt performs well on realistic hotel logs without additional examples.
-- Spotting the false-positive risk in type-based reconciliation matching before it caused a real bug in the test data.
+### Helped most
 
-**Got in the way:**
-- The null-room matching limitation only became visible during the live test with real data. The water leak resolution silently dropped with no error or warning. Better to surface this explicitly (e.g. log a warning when a resolved event with `room: null` finds no match).
+**Taxonomy design.** Writing 21 event types each with `flag_if` conditions and severity levels would have taken much longer manually and produced a thinner result. The taxonomy is detailed enough that Haiku performs well on realistic hotel logs without any few-shot examples — the type descriptions alone carry enough signal.
+
+**Spotting the reconciliation false negative before it hit production.** The switch from `room + type` to `room + (guest OR date)` came directly from recognising that the same guest's problem (name mismatch → deposit declined → deposit unpaid) was being logged under three different types across three events. Without reviewing the test data carefully this would have produced three separate issues in state for one guest.
+
+**Defensive LLM wrapping.** Writing a thorough coercion layer (strip fences, parse, check every field, fall back or flag) is tedious but important. Having a clear contract (the model is never trusted) made it straightforward to enumerate the cases.
+
+### Got in the way
+
+**The null-room silent failure.** The water leak (`evt_0008`, `room: null`) was correctly entered as an open issue. Its resolution (`evt_0013`, `room: null`, `status: resolved`) produced no match — the rule short-circuits on null room — so the issue stayed open in state after it was fixed. No error, no warning, no indication anything was missed. This only became visible by reading `state.json` after the live test and noticing the leak was still listed as open. The pipeline should log a warn-level message when a resolved event with `room: null` finds no match, so the failure is at least visible. Not fixed in v1.
+
+**Multi-night data revealing a design assumption.** The five-night test dataset was submitted in a single request. The pipeline processed all 26 events with the same `night` date, which meant the `sameDate` rule fired for events across different real shifts — broader than intended. The system worked correctly given its design (one request = one shift), but the test exposed that the design assumption (callers submit one shift at a time) isn't enforced anywhere. A caller submitting a batch gets silently degraded matching.
+
+---
+
+## Hours 3–6: what would come next
+
+Prioritised by correctness impact, not complexity.
+
+### 1. Retry and back-off on LLM calls (~30 min)
+Both Haiku call sites have no retry. A transient network error fails the entire pipeline run. Fix: wrap `callAnthropicApi` in exponential back-off with jitter, cap at 3 attempts. This is the highest-ratio improvement — small code change, eliminates a whole class of false failures.
+
+### 2. LLM prose generation in `generate.js` (~90 min)
+The swap point is already marked in the code. The prompt needs to: receive the full `ReconcileResult`, write action-first English sections, cite the issue ID for every claim, and explicitly forbid speculation ("if information is not in the structured data, do not mention it"). The key risk is the model editorialising — "the guest seemed upset" when the event just says "noise complaint". The prompt must be tested against the lumen-sg dataset before shipping to check for invented detail.
+
+### 3. Null-room event linking (~60 min)
+The secondary matching path for `room: null` events: match on `type` exact match first, then description similarity as a tiebreaker (embedding cosine or a lightweight LLM judge call). This fixes the water-leak false-open and the immigration scanner issue (`evt_0009`, `evt_0019`) which similarly couldn't be linked across nights. The tricky part is thresholding — too loose and unrelated lobby incidents merge; too strict and no cross-night links form at all.
+
+### 4. Eval harness for normalization prompt (~45 min)
+Write 10–15 free-text log entries with known correct outputs and run the extraction prompt against them, measuring field-level accuracy (timestamp, room, type, guest, status). Without this, any prompt change is a blind edit. The lumen-sg free-text entries from the test are a good seed set.
+
+### 5. Warning when a resolved event finds no match (~15 min)
+Log a `warn`-level message when a resolved event produces no match in state — regardless of whether `room` is null. This makes silent failures visible without changing any logic.
+
+### Deliberately deferred
+
+- **Auth** — internal service; API key header check is a one-hour add but has no correctness impact.
+- **SQLite** — `state.json` is safe for sequential single-tenant use. The race condition only matters under concurrent load, which isn't in scope for v1.
+- **History endpoint** — the data is in `state.json` and `logs/`; a query endpoint is a product feature, not a pipeline correctness issue.
+- **Multi-night batch** — fixing this properly requires splitting events by shift boundary before reconciliation. That's a significant API contract change.
+
+---
+
+## One thing that surprised me
+
+**The `sameDate` rule did better than expected — and then failed in a way that was invisible.**
+
+When designing the reconciliation rule, `sameDate` felt like a weak fallback for cases where guest is unknown. In the live test it turned out to be the primary signal for the room 112 aircon case: `evt_0002` (aircon not cooling, guest Sarah Wong) was logged as `maintenance` and `evt_0018` (part arrived, same room, no guest recorded) was also `maintenance` — same type, different guest fields. Under the old `room + type` rule they would have merged anyway. Under the new rule they merged via `sameDate` because both fell on the `2026-05-25` shift, which was correct.
+
+The surprise was the inverse: `evt_0008` (water leak, `room: null`) and `evt_0013` (leak resolved, `room: null`) are textually about the same incident, logged four nights apart. The resolution should have closed the issue. Instead, `sameDate` couldn't fire (different nights) and `sameGuest` couldn't fire (no guests). The issue stayed open in state silently. A rule that worked well in one case revealed a structural gap in another — and gave no signal at all that anything had gone wrong. That's harder to debug than an error.
