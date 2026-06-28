@@ -41,7 +41,7 @@ src/
   logger.js          Pino logger factory
   pipeline/
     index.js         Orchestrator — runs all stages, emits structured logs
-    ingest.js        Stage 1: read data files
+    ingest.js        Stage 1: accept request-body data, write ingestion log
     normalize.js     Stage 2: deterministic parse + LLM free-text extraction
     reconcile.js     Stage 3: compare tonight vs state store
     generate.js      Stage 4: produce handover report
@@ -49,10 +49,11 @@ src/
     handover.js      POST /handover
   utils/
     errors.js        Typed error classes
+    ingestion-log.js Writes per-run JSON audit log to logs/
 data/
-  events.json        Structured event source
-  night-logs.md      Free-text log source
   state.json         Persisted issue state (gitignored)
+logs/
+  *.json             Per-run ingestion audit logs (gitignored); contain the raw input payload
 ```
 
 ---
@@ -111,10 +112,10 @@ The five-stage pipeline is the core of the service. Each stage has one job:
 
 | Stage       | File             | What it does                          | What it must NOT do                  |
 |-------------|------------------|---------------------------------------|--------------------------------------|
-| Ingest      | `ingest.js`      | Read files from disk                  | Parse, interpret, call any API       |
+| Ingest      | `ingest.js`      | Accept request-body data, write audit log | Parse, interpret, call any API   |
 | Normalize   | `normalize.js`   | Parse into NormalizedEvent schema     | Write prose, call generate           |
-| Reconcile   | `reconcile.js`   | Compare tonight vs state              | Read files, call LLM                 |
-| Generate    | `generate.js`    | Write handover from structured data   | Read raw files, guess missing data   |
+| Reconcile   | `reconcile.js`   | Compare tonight vs state              | Read input files, call LLM           |
+| Generate    | `generate.js`    | Write handover from structured data   | Read raw input, guess missing data   |
 | Orchestrate | `pipeline/index.js` | Run stages, log transitions        | Contain business logic               |
 
 **Grounding rule (non-negotiable):**
@@ -156,12 +157,19 @@ Reject or flag any event that doesn't conform to `NormalizedEvent` — don't tru
 
 ### `POST /handover`
 ```
-Body:    { "hotelId": "string", "date": "YYYY-MM-DD" }
+Body: {
+  "hotelId":          "string",          // required
+  "date":             "YYYY-MM-DD",      // required — shift-start date
+  "structuredEvents": [ ...objects ],    // required — array of raw event objects
+  "freeTextLog":      "string"           // optional — free-text shift log (markdown); defaults to ""
+}
 Success: { "ok": true, "data": { hotelId, night, generatedAt, sections } }
 Error:   { "ok": false, "error": { "message": "...", "stage": "..." } }
 ```
 
 Add `?format=html` to get the rendered HTML handover instead of JSON.
+
+The raw payload is persisted verbatim to `logs/` on every request for debugging.
 
 ### `GET /health`
 ```
@@ -172,13 +180,22 @@ Add `?format=html` to get the rendered HTML handover instead of JSON.
 ```bash
 curl -X POST http://localhost:3000/handover \
   -H "Content-Type: application/json" \
-  -d '{"hotelId":"hotel-001","date":"2024-01-15"}'
+  -d '{
+    "hotelId": "hotel-001",
+    "date": "2024-01-15",
+    "structuredEvents": [
+      { "id": "evt-001", "timestamp": "2024-01-15T23:45:00Z",
+        "type": "noise", "description": "Noise complaint floor 3",
+        "roomNumber": "301", "status": "open" }
+    ],
+    "freeTextLog": "00:10 — Room 301 still noisy after two warnings."
+  }'
 
-# HTML view
+# HTML view — add ?format=html
 curl "http://localhost:3000/handover?format=html" \
   -X POST \
   -H "Content-Type: application/json" \
-  -d '{"hotelId":"hotel-001","date":"2024-01-15"}'
+  -d '{ "hotelId":"hotel-001", "date":"2024-01-15", "structuredEvents":[], "freeTextLog":"" }'
 ```
 
 ---

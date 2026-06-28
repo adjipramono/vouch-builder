@@ -2,7 +2,12 @@
  * routes/handover.js
  *
  * POST /handover
- * Body: { hotelId: string, date: string }  (date = shift-start date, YYYY-MM-DD)
+ * Body: {
+ *   hotelId:          string,
+ *   date:             string (YYYY-MM-DD, shift-start date),
+ *   structuredEvents: object[],
+ *   freeTextLog:      string  (optional, defaults to "")
+ * }
  *
  * Returns JSON by default. Add ?format=html to get the rendered HTML handover.
  */
@@ -15,7 +20,7 @@ const router = Router();
 
 router.post('/', async (req, res, next) => {
   try {
-    const { hotelId, date } = req.body;
+    const { hotelId, date, structuredEvents, freeTextLog = '' } = req.body;
 
     if (!hotelId || typeof hotelId !== 'string') {
       throw new ValidationError('hotelId is required and must be a string');
@@ -25,7 +30,15 @@ router.post('/', async (req, res, next) => {
       throw new ValidationError('date is required and must be in YYYY-MM-DD format');
     }
 
-    const report = await runPipeline(hotelId, date);
+    if (!Array.isArray(structuredEvents)) {
+      throw new ValidationError('structuredEvents is required and must be an array');
+    }
+
+    if (typeof freeTextLog !== 'string') {
+      throw new ValidationError('freeTextLog must be a string');
+    }
+
+    const report = await runPipeline(hotelId, date, structuredEvents, freeTextLog);
 
     if (req.query.format === 'html') {
       res.type('html').send(report.html);

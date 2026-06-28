@@ -5,11 +5,11 @@
  * One file per run, named: {hotelId}_{night}_{startedAt}.json
  *
  * Schema:
- *   startedAt    — ISO timestamp when ingestion began
- *   sources      — original file paths consumed (for debugging)
- *   hotel        — hotelId
- *   night        — shift-start date (YYYY-MM-DD)
- *   why          — reason this ingestion was triggered
+ *   startedAt — ISO timestamp when ingestion began
+ *   hotel     — hotelId
+ *   night     — shift-start date (YYYY-MM-DD)
+ *   why       — reason this ingestion was triggered
+ *   input     — verbatim request payload, stored as the original source reference
  */
 
 import { mkdir, writeFile } from 'fs/promises';
@@ -19,11 +19,11 @@ import { PipelineError } from './errors.js';
 
 /**
  * @typedef {Object} IngestionLogEntry
- * @property {string} startedAt   - ISO timestamp when ingestion started
- * @property {{ structuredEvents: string, freeTextLog: string }} sources
- * @property {string} hotel
- * @property {string} night
- * @property {string} why
+ * @property {string}    startedAt              - ISO timestamp when ingestion started
+ * @property {string}    hotel
+ * @property {string}    night
+ * @property {string}    why
+ * @property {{ structuredEvents: unknown[], freeTextLog: string }} input - Verbatim request payload
  */
 
 /**
